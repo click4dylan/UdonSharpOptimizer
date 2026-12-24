@@ -40,6 +40,10 @@ namespace UdonSharpOptimizer.Passes
                     {
                         context.AddrValues.Add(pInst.PushValue);
                     }
+                    else if (pInst.PushValue.DefaultValue is uint)
+                    {
+                        throw new OptimizerAbortException($"return address without its label: {pInst.PushValue.UniqueID}");
+                    }
                     else if (pInst.PushValue.DefaultValue is uint[] && pInst.PushValue.UniqueID.StartsWith("__gintnl_SwitchTable_", StringComparison.Ordinal))
                     {
                         context.SwitchTables.Add(pInst.PushValue);

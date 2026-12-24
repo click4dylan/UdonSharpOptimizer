@@ -30,7 +30,7 @@ namespace UdonSharpOptimizer.Optimizations
                 {
                     rInst = inst;
                 }
-                else if (instrs[i + 1] is JumpInstruction inst2 && context.InstrMap[inst2.JumpTarget.Address] is RetInstruction inst3)
+                else if (instrs[i + 1] is JumpInstruction inst2 && context.InstrMap.TryGetValue(inst2.JumpTarget.Address, out AssemblyInstruction afterJump) && afterJump is RetInstruction inst3)
                 {
                     rInst = inst3;
                     jInst = inst2;

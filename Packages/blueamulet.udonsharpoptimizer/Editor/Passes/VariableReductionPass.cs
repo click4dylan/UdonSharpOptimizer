@@ -23,11 +23,8 @@ namespace UdonSharpOptimizer.Passes
 
         private static OptimizerSettings Settings => OptimizerSettings.Instance;
 
-        private static readonly string[] PossibleReentrant = {
-            ".__SendCustomEvent__",
-            ".__SetProgramVariable__",
-            ".__SendCustomNetworkEvent__"
-        };
+        // (programs are emitted in parallel)
+        [ThreadStatic] private static List<KeyValuePair<string, uint>> FreeAfterCall;
 
         public void Execute(OptimizerContext context)
         {
@@ -43,6 +40,7 @@ namespace UdonSharpOptimizer.Passes
 
             // Determine store-load variables
             ISet<Value> notSkippable = GatherNotSkippable(context);
+            KeepNamesTogether(context, notSkippable);
 
             // Remap all temporary variables that are in a single block
             RemapBlockTemporaries(context, valueBlock, valueLast, notSkippable);
@@ -58,6 +56,33 @@ namespace UdonSharpOptimizer.Passes
 
             context.RemovedValues -= context.TempTable.Count; // Add back in the additional variables created
             context.RemovedValues -= context.RemovedThis; // Not supposed to be in this counter
+        }
+
+        // Several Values can stand for one variable; if one of them has to keep its name, all have
+        private static void KeepNamesTogether(OptimizerContext context, ISet<Value> notSkippable)
+        {
+            HashSet<string> kept = new HashSet<string>();
+            foreach (Value value in notSkippable)
+            {
+                kept.Add(value.UniqueID);
+            }
+            foreach (ValueTable table in GatherTables(context))
+            {
+                foreach (Value value in table.Values)
+                {
+                    if (kept.Contains(value.UniqueID)) notSkippable.Add(value);
+                }
+            }
+            foreach (AssemblyInstruction instr in context.Instrs)
+            {
+                if (instr is PushInstruction pInst && kept.Contains(pInst.PushValue.UniqueID)) notSkippable.Add(pInst.PushValue);
+                else if (instr is CopyInstruction cInst)
+                {
+                    if (kept.Contains(cInst.SourceValue.UniqueID)) notSkippable.Add(cInst.SourceValue);
+                    if (kept.Contains(cInst.TargetValue.UniqueID)) notSkippable.Add(cInst.TargetValue);
+                }
+                else if (instr is JumpIfFalseInstruction jifInst && kept.Contains(jifInst.ConditionValue.UniqueID)) notSkippable.Add(jifInst.ConditionValue);
+            }
         }
 
         private static void RecordBlockUsage(OptimizerContext context, IDictionary<string, ISet<uint>> valueBlock, IDictionary<string, uint> valueLast)
@@ -172,6 +197,11 @@ namespace UdonSharpOptimizer.Passes
                             {
                                 skip = 2;
                             }
+                            else
+                            {
+                                // Read by something else later
+                                notSkippable.Add(pInst.PushValue);
+                            }
                         }
                         else
                         {
@@ -261,6 +291,7 @@ namespace UdonSharpOptimizer.Passes
         {
             IDictionary<string, ISet<uint>> blockCounters = new Dictionary<string, ISet<uint>>();
             IDictionary<string, Value> tempMap = new Dictionary<string, Value>();
+            FreeAfterCall = new List<KeyValuePair<string, uint>>();
 
             IList<AssemblyInstruction> instrs = context.Instrs;
             for (int i = 0; i < instrs.Count; i++)
@@ -269,6 +300,15 @@ namespace UdonSharpOptimizer.Passes
                 if (IsBlockBoundary(context, i, instr))
                 {
                     blockCounters.Clear();
+                    FreeAfterCall.Clear();
+                }
+                else if (i > 0 && !(instrs[i - 1] is PushInstruction))
+                {
+                    foreach (KeyValuePair<string, uint> free in FreeAfterCall)
+                    {
+                        if (blockCounters.TryGetValue(free.Key, out ISet<uint> used)) used.Remove(free.Value);
+                    }
+                    FreeAfterCall.Clear();
                 }
 
                 if (instr is SyncTag sInst)
@@ -325,6 +365,28 @@ namespace UdonSharpOptimizer.Passes
             }
         }
 
+        private static readonly string[] PureTypes = {
+            "System", "UnityEngineMathf.", "UnityEngineVector2.", "UnityEngineVector3.", "UnityEngineVector4.", "UnityEngineVector2Int.", "UnityEngineVector3Int.", "UnityEngineQuaternion.",
+            "UnityEngineMatrix4x4.", "UnityEngineColor.", "UnityEngineColor32.", "UnityEngineBounds.", "UnityEngineRay.", "UnityEngineRaycastHit.", "UnityEngineTime.", "UnityEngineRandom.", "UnityEnginePlane.", "UnityEngineRect.",
+            "UnityEngineVector2Array.", "UnityEngineVector3Array.", "UnityEngineVector4Array.", "UnityEngineQuaternionArray.", "UnityEngineColorArray.", "UnityEngineColor32Array.", "UnityEngineTransformArray.", "UnityEngineGameObjectArray.",
+        };
+
+        private static bool IsPure(string signature)
+        {
+            if (signature.StartsWith("SystemType.", StringComparison.Ordinal) || signature.Contains(".__Invoke"))
+            {
+                return false;
+            }
+            foreach (string type in PureTypes)
+            {
+                if (signature.StartsWith(type, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsBlockBoundary(OptimizerContext context, int i, AssemblyInstruction instr)
         {
             // If previous instruction is a jump but the next isn't in HasJumpSet, it was a call to another udon function
@@ -333,18 +395,13 @@ namespace UdonSharpOptimizer.Passes
                 return true;
             }
             // Check if this instruction calls to another udon behaviour
+            // Far more than the three events by name can run this very program again before it returns: SetActive and enabled
+            // (OnEnable, OnDisable), SetOwner, Drop, UseStation, a slider's value, Instantiate ... So the other way round: what is known not to.
             if (instr is ExternInstruction extInst)
             {
-                string signature = extInst.Extern.ExternSignature;
-                foreach (string funcName in PossibleReentrant)
-                {
-                    if (signature.Contains(funcName))
-                    {
-                        return true;
-                    }
-                }
+                return !IsPure(extInst.Extern.ExternSignature);
             }
-            return false;
+            return instr is ExternGetInstruction;
         }
 
         private static bool BlockScopeRemap(OptimizerContext context, Value value, uint instrAddr, IReadOnlyDictionary<string, ISet<uint>> valueBlock, IReadOnlyDictionary<string, uint> valueLast, ISet<Value> notSkippable, IDictionary<string, ISet<uint>> blockCounters, IDictionary<string, Value> tempMap, out Value outValue)
@@ -383,10 +440,10 @@ namespace UdonSharpOptimizer.Passes
             // Free counter for later use if past last usage of variable
             if (valueLast[variableID] <= instrAddr)
             {
+                // Not at once: an unread out value and the result could share one variable within a call
                 string tempName = outValue.UniqueID;
                 uint counter = uint.Parse(tempName.Substring(tempName.LastIndexOf('_') + 1));
-                string udonType = value.UdonType.ExternSignature;
-                blockCounters[udonType].Remove(counter);
+                FreeAfterCall.Add(new KeyValuePair<string, uint>(value.UdonType.ExternSignature, counter));
             }
             return true;
         }
@@ -396,7 +453,7 @@ namespace UdonSharpOptimizer.Passes
             return (value.Flags & Value.ValueFlags.Internal) != 0 || value.IsLocal;
         }
 
-        private static ISet<ValueTable> GatherTables(OptimizerContext context)
+        internal static ISet<ValueTable> GatherTables(OptimizerContext context)
         {
             // Gather all tables in the module
             ISet<ValueTable> tables = new HashSet<ValueTable>();

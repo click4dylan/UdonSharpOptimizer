@@ -1,3 +1,21 @@
+## Unreleased (fork)
+### Bug Fixes
+* Temporaries are no longer shared across any call that can run the same program again before it returns
+  * Only `SendCustomEvent`, `SetProgramVariable` and `SendCustomNetworkEvent` were considered
+  * `GameObject.SetActive` and `enabled` run OnEnable and OnDisable at once, and other externs may run events too
+  * It is now the other way round: only externs of types known to be pure (System, Mathf, vectors, arrays of them, ...) do not end a block
+* `Copy Load` no longer removes the copy of a struct that is then written to: `Bounds b = box; b.extents = ...;` changed `box`
+* An unread `out` value and the result of the same call no longer share a variable
+* Several `Value`s standing for one variable are now all kept or all replaced
+* Added a missing case in the store load detection for JumpIfFalse instructions
+* `Direct Jump` no longer hangs the compiler on an empty endless loop
+* If the hooks that label return addresses and switch tables fail, for example after an SDK update, programs are left alone instead of keeping stale addresses
+* Any error while optimizing leaves that program as UdonSharp compiled it; all addresses are checked before anything is committed
+
+### Changes
+* Added `Tests~/OptimizerProbe.cs`, which reproduces the first two
+* Tried with Unity 6000.0.67f1 and VRChat SDK 3.11.0-beta.3
+
 ## 1.1.1
 ### Features
 * Expanded store load detection to consider JumpIfFalse instructions

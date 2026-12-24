@@ -28,6 +28,8 @@ namespace UdonSharpOptimizer.Passes
                 return;
             }
 
+            Check(context);
+
             // Add comment to module
             context.Instrs.Insert(0, new Comment($"UdonSharp unofficial optimizer: Removed {context.RemovedInstrs} instructions, {context.RemovedValues} variables, {context.RemovedThis} extra __this"));
 
@@ -51,6 +53,31 @@ namespace UdonSharpOptimizer.Passes
             UpdateSwitchTables(context, addressMap);
 
             Optimizer.AddGlobalCounters(context);
+        }
+
+        // Every address that has to be carried over must be the address of an instruction, or nothing is committed
+        private static void Check(OptimizerContext context)
+        {
+            HashSet<uint> known = new HashSet<uint> { context.AssemblyModule.CurrentAddress };
+            foreach (AssemblyInstruction inst in context.Instrs)
+            {
+                known.Add(inst.InstructionAddress);
+            }
+            foreach (JumpLabel label in context.JumpLabels)
+            {
+                if (!known.Contains(label.Address)) throw new OptimizerAbortException($"jump to nowhere {label.Address:X4}");
+            }
+            foreach (Value value in context.AddrValues)
+            {
+                if (!known.Contains((uint)value.DefaultValue)) throw new OptimizerAbortException($"return to nowhere {value.UniqueID}");
+            }
+            foreach (Value value in context.SwitchTables)
+            {
+                foreach (uint address in (uint[])value.DefaultValue)
+                {
+                    if (!known.Contains(address)) throw new OptimizerAbortException($"switch to nowhere {value.UniqueID}");
+                }
+            }
         }
 
         private static void UpdateJumpLabels(OptimizerContext context, IReadOnlyDictionary<uint, uint> addressMap)

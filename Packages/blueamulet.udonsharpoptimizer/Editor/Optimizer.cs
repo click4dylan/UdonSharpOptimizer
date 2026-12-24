@@ -104,7 +104,14 @@ namespace UdonSharpOptimizer
                 return;
             }
 
+            // Without the labels on return addresses and switch tables they would keep their old values, and programs would jump astray
+            if (OptimizerInject.PatchFailures > 0)
+            {
+                return;
+            }
+
             OptimizerContext context = new OptimizerContext(moduleEmitContext);
+            context.RememberTables();
             try
             {
                 foreach (IOptimizerPass pass in Passes)
@@ -112,9 +119,11 @@ namespace UdonSharpOptimizer
                     pass.Execute(context);
                 }
             }
-            catch (OptimizerAbortException ex)
+            catch (Exception ex)
             {
-                Debug.LogError($"[Optimizer] Aborted: {ex.Message}");
+                // the program stays as UdonSharp made it
+                context.RestoreTables();
+                Debug.LogWarning($"[Optimizer] {moduleEmitContext.EmitType} left as it is: {(ex is OptimizerAbortException ? ex.Message : ex.ToString())}");
             }
         }
 

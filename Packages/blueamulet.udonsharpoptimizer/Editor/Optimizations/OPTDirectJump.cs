@@ -45,12 +45,13 @@ namespace UdonSharpOptimizer.Optimizations
             {
                 JumpLabel innerJump = jInst.JumpTarget;
                 int chain = 0;
-                while (context.InstrMap[innerJump.Address] is JumpInstruction nextJump)
+                // An empty endless loop jumps to itself
+                while (chain < 64 && context.InstrMap.TryGetValue(innerJump.Address, out AssemblyInstruction target) && target is JumpInstruction nextJump)
                 {
                     innerJump = nextJump.JumpTarget;
                     chain++;
                 }
-                if (innerJump.Address != jInst.JumpTarget.Address)
+                if (chain < 64 && innerJump.Address != jInst.JumpTarget.Address)
                 {
                     instrs[i] = context.TransferInstr(new JumpInstruction(innerJump), jInst);
                     Comment comment = new Comment($"OPTDirectJump: Skipped {chain} jumps");
@@ -63,12 +64,13 @@ namespace UdonSharpOptimizer.Optimizations
             {
                 JumpLabel innerJump = jifInst.JumpTarget;
                 int chain = 0;
-                while (context.InstrMap[innerJump.Address] is JumpInstruction nextJump)
+                // An empty endless loop jumps to itself
+                while (chain < 64 && context.InstrMap.TryGetValue(innerJump.Address, out AssemblyInstruction target) && target is JumpInstruction nextJump)
                 {
                     innerJump = nextJump.JumpTarget;
                     chain++;
                 }
-                if (innerJump.Address != jifInst.JumpTarget.Address)
+                if (chain < 64 && innerJump.Address != jifInst.JumpTarget.Address)
                 {
                     instrs[i] = context.TransferInstr(new JumpIfFalseInstruction(innerJump, jifInst.ConditionValue), jifInst);
                     Comment comment = new Comment($"OPTDirectJump: Skipped {chain} jumps");

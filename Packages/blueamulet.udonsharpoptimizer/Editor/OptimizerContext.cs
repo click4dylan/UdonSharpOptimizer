@@ -48,6 +48,26 @@ namespace UdonSharpOptimizer
             TempTable = new Dictionary<string, Value>();
         }
 
+        // Passes take values out of the tables before the new program is known to be sound
+        private readonly Dictionary<ValueTable, List<Value>> tablesWere = new Dictionary<ValueTable, List<Value>>();
+
+        internal void RememberTables()
+        {
+            foreach (ValueTable table in Passes.VariableReductionPass.GatherTables(this))
+            {
+                tablesWere[table] = new List<Value>(table.Values);
+            }
+        }
+
+        internal void RestoreTables()
+        {
+            foreach (KeyValuePair<ValueTable, List<Value>> was in tablesWere)
+            {
+                was.Key.Values.Clear();
+                was.Key.Values.AddRange(was.Value);
+            }
+        }
+
         internal bool HasJump(AssemblyInstruction instr)
         {
             return HasJumpSet.Contains(instr);
