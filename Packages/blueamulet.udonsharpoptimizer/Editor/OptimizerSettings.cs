@@ -5,7 +5,6 @@
 
 using System;
 using System.IO;
-using System.Runtime.CompilerServices;
 using UnityEditor;
 using UnityEngine;
 
@@ -15,7 +14,9 @@ using UnityEngine;
 namespace UdonSharpOptimizer
 {
     // Optimizer Settings
-    internal sealed class OptimizerSettings : ScriptableObject
+    // Kept in ProjectSettings, so that it is found wherever the package is installed and is not overwritten when the package is updated
+    [FilePath(OptimizerSettings.Kept, FilePathAttribute.Location.ProjectFolder)]
+    internal sealed class OptimizerSettings : ScriptableSingleton<OptimizerSettings>
     {
         [Tooltip("Enable or disable the optimizer entirely")]
         public bool EnableOptimizer = true;
@@ -131,53 +132,38 @@ namespace UdonSharpOptimizer
         [Tooltip("Counted runs for the report (made by the test tools), if there are any")]
         public string ReportCounts = "Logs/udon_counts.tsv";
 
+        private const string Kept = "ProjectSettings/UdonSharpOptimizer.asset";
         private static OptimizerSettings _instance;
 
-        public static OptimizerSettings Instance => _instance != null ? _instance : (_instance = LoadAsset());
+        public static OptimizerSettings Instance => _instance != null ? _instance : (_instance = Load());
 
-        private static OptimizerSettings LoadAsset()
+        private static OptimizerSettings Load()
         {
-            string path = GetAssetPath();
-            OptimizerSettings asset = AssetDatabase.LoadAssetAtPath<OptimizerSettings>(path);
-
-            if (asset == null)
-            {
-                asset = CreateInstance<OptimizerSettings>();
-                AssetDatabase.CreateAsset(asset, path);
-                AssetDatabase.SaveAssets();
-            }
-
-            return asset;
+            bool fresh = !File.Exists(Kept);
+            OptimizerSettings s = instance;
+            if (fresh) TakeOver(s);
+            // a singleton is read-only in the inspector unless said otherwise
+            s.hideFlags = HideFlags.HideAndDontSave & ~HideFlags.NotEditable;
+            return s;
         }
 
-        private static string GetAssetPath([CallerFilePath] string callerFilePath = null)
+        /// <summary>The settings were an asset beside this script until 2026: take over what was chosen there, once.</summary>
+        private static void TakeOver(OptimizerSettings s)
         {
-            // TODO: This cannot be the correct way to do this ...
-            string path = Path.GetDirectoryName(callerFilePath);
-            path = Path.Combine(path, "OptimizerSettings.asset");
-#if NET_UNITY_4_8
-            path = Path.GetRelativePath(Path.GetDirectoryName(Application.dataPath), path);
-#else
-            path = GetRelativePath(Path.GetDirectoryName(Application.dataPath), path);
-#endif
-            return path.Replace("\\", "/");
+            string[] found = AssetDatabase.FindAssets("t:" + nameof(OptimizerSettings));
+            foreach (string guid in found)
+            {
+                var old = AssetDatabase.LoadAssetAtPath<OptimizerSettings>(AssetDatabase.GUIDToAssetPath(guid));
+                if (old == null) continue;
+                EditorUtility.CopySerialized(old, s);
+                s.Save(true);
+                return;
+            }
+            // one is there but cannot be read yet: nothing is written, so that it is tried again
+            if (found.Length == 0) s.Save(true);
         }
 
-#if !NET_UNITY_4_8
-        private static string GetRelativePath(string fromPath, string toPath)
-        {
-            if (!fromPath.EndsWith(Path.DirectorySeparatorChar.ToString()) && !fromPath.EndsWith(Path.AltDirectorySeparatorChar.ToString()))
-            {
-                fromPath += Path.DirectorySeparatorChar;
-            }
-            Uri fromUri = new Uri(fromPath);
-            Uri toUri = new Uri(toPath);
-            if (fromUri.Scheme != toUri.Scheme)
-            {
-                return toPath;
-            }
-            return Uri.UnescapeDataString(fromUri.MakeRelativeUri(toUri).ToString());
-        }
-#endif
+        /// <summary>Writes what was changed.</summary>
+        internal void Keep() => Save(true);
     }
 }

@@ -134,6 +134,7 @@ namespace UdonSharpOptimizer
                 if (EditorGUI.EndChangeCheck())
                 {
                     _settingsSO.ApplyModifiedProperties();
+                    _settings.Keep();
                 }
                 EditorGUI.indentLevel--;
             }
