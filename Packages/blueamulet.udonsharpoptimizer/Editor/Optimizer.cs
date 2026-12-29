@@ -132,14 +132,14 @@ namespace UdonSharpOptimizer
                     var whole = new OptimizerContext(moduleEmitContext);
                     whole.RememberTables();
                     Passes[0].Execute(whole);
-                    if (Whole(whole, Settings, null)) { if (original != null) Global.SceneBuild.Keep(original, whole.Notes, true); Global.Compiled.Add(moduleEmitContext, before, null, whole.Notes); return; }
+                    if (Whole(whole, Settings, null)) { if (original != null) Global.SceneBuild.Keep(original, whole.Notes, null); Global.Compiled.Add(moduleEmitContext, before, null, whole.Notes); return; }
                     refused = whole.Refused;
                 }
                 foreach (IOptimizerPass pass in Passes)
                 {
                     pass.Execute(context);
                 }
-                if (original != null) Global.SceneBuild.Keep(original, context.Notes, false);
+                if (original != null) Global.SceneBuild.Keep(original, context.Notes, refused);
                 Global.Compiled.Add(moduleEmitContext, before, refused ?? "The whole-program optimizer is switched off in the settings.", null);
             }
             catch (Exception ex)

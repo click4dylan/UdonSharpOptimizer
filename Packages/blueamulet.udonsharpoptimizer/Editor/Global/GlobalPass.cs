@@ -12,7 +12,7 @@ namespace UdonSharpOptimizer.Global
             Program p; long t = Clock.Now, all = t;
             try
             {
-                p = Program.Build(context); if (p.ReturnJump == null || p.Methods.Count == 0) { context.Refused = "No code that runs by itself: only constants or shared functions, which are optimized inside the scripts that use them."; return false; } facts?.Apply(p);
+                p = Program.Build(context); if (p.ReturnJump == null || p.Methods.Count == 0) { context.Refused = "It has no code that runs by itself, so there is nothing to optimize: it holds only fields, constants or static functions. A static function is compiled into each script that calls it, and is optimized there."; return false; } facts?.Apply(p);
                 Flow.Clean(p); Passes.Pin(p); Flow.Summaries(p);
                 Clock.Add("build", ref t); if (set.GlobalInline) Passes.Inline(p, set); Clock.Add("inline", ref t);
                 if (set.EnableTCO) Passes.DirectExit(p);
@@ -42,7 +42,7 @@ namespace UdonSharpOptimizer.Global
             catch (Exception ex)
             {
                 Debug.LogWarning($"[Optimizer] {context.ModuleEmitContext.EmitType} not taken as a whole: {(ex is OptimizerAbortException ? ex.Message : ex.ToString())}");
-                context.Refused = "The whole-program optimizer met something it does not understand (" + ex.Message + "); the older, simpler passes were used."; context.RestoreTables(); context.Notes.Clear(); return false;
+                context.Refused = "The whole-program optimizer did not understand this in it: " + (ex is OptimizerAbortException ? ex.Message : ex.GetType().Name + ", " + ex.Message) + ". The older, simpler passes were used."; context.RestoreTables(); context.Notes.Clear(); return false;
             }
             new Emitter(p, set).Run(); Clock.Add("emit", ref t); Clock.Add("program " + context.ModuleEmitContext.EmitType, ref all);
             Optimizer.AddGlobalCounters(context);

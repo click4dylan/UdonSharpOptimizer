@@ -94,9 +94,9 @@ namespace UdonSharpOptimizer.Global
         internal static void Forget() { Keeping = false; lock (Kept) Kept.Clear(); }
 
         /// <summary>From the optimizer, on many threads: the program before and after its ordinary passes.</summary>
-        internal static void Keep(Original original, List<Note> notes, bool taken)
+        internal static void Keep(Original original, List<Note> notes, string not)
         {
-            var m = new Made { Original = original, Name = original.Emit.EmitType.ToString(), Notes = notes, Not = taken ? null : "the ordinary optimizer does not understand it" };
+            var m = new Made { Original = original, Name = original.Emit.EmitType.ToString(), Notes = notes, Not = not };
             m.Ordinary = Instructions(original.Emit.Module); List<MethodDebugInfo> d = DebugInfos(original.Emit.DebugInfo); m.OrdinaryLines = d == null ? null : new List<MethodDebugInfo>(d); lock (Kept) Kept[original.Emit] = m;
         }
         /// <summary>After UdonSharp has put a program together (patched in): which asset it belongs to.</summary>
@@ -173,7 +173,7 @@ namespace UdonSharpOptimizer.Global
         private static IUdonProgram Make(Made m, IUdonProgram ordinary, OptimizerSettings set)
         {
             m.Original.PutBack(); OptimizerContext c = Context(m); c.RememberTables();
-            if (!Optimizer.Whole(c, set, m.Facts)) throw new OptimizerAbortException("the optimizer does not understand it with the scene's values");
+            if (!Optimizer.Whole(c, set, m.Facts)) throw new OptimizerAbortException("With the scene's values: " + c.Refused);
             AssemblyModule module = m.Original.Emit.Module; IUdonProgram p = CompilerUdonInterface.Assemble(module.BuildUasmStr(), module.GetHeapSize());
             foreach (Value v in module.RootTable.GetAllUniqueChildValues())
             {
