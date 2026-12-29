@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Unofficial UdonSharp Optimizer
  * Written by BlueAmulet
  */
@@ -18,7 +18,7 @@ namespace UdonSharpOptimizer
     // Handles running all optimization passes
     internal static class Optimizer
     {
-        public static readonly string Version = "1.1.1";
+        public static readonly string Version = "1.2.0, whole-program 2";
 
         private static readonly OptimizerSettings Settings = OptimizerSettings.Instance;
 
@@ -62,6 +62,9 @@ namespace UdonSharpOptimizer
 
         internal static void ResetGlobalCounters()
         {
+            Global.ProgramCache.Begin(Settings);
+            Global.SceneBuild.CompileStarts();
+            Global.Compiled.Begin();
             RemovedInstructionsCounter = 0;
             RemovedVariablesCounter = 0;
             RemovedThisTotalCounter = 0;
@@ -104,6 +107,13 @@ namespace UdonSharpOptimizer
                 return;
             }
 
+            int before = Global.Compiled.Size(moduleEmitContext);
+            if (Settings.Excludes(moduleEmitContext.EmitType?.ToString()))
+            {
+                Global.Compiled.Add(moduleEmitContext, before, "It is on the list of excluded programs in the settings.", null);
+                return;
+            }
+
             // Without the labels on return addresses and switch tables they would keep their old values, and programs would jump astray
             if (OptimizerInject.PatchFailures > 0)
             {
@@ -112,19 +122,54 @@ namespace UdonSharpOptimizer
 
             OptimizerContext context = new OptimizerContext(moduleEmitContext);
             context.RememberTables();
+            Global.Original original = null;
+            string refused = null;
             try
             {
+                if (Settings.GlobalOptimizer && Settings.EnableOptimizer)
+                {
+                    if (Global.SceneBuild.Keeping) original = new Global.Original(context);
+                    var whole = new OptimizerContext(moduleEmitContext);
+                    whole.RememberTables();
+                    Passes[0].Execute(whole);
+                    if (Whole(whole, Settings, null)) { if (original != null) Global.SceneBuild.Keep(original, whole.Notes, true); Global.Compiled.Add(moduleEmitContext, before, null, whole.Notes); return; }
+                    refused = whole.Refused;
+                }
                 foreach (IOptimizerPass pass in Passes)
                 {
                     pass.Execute(context);
                 }
+                if (original != null) Global.SceneBuild.Keep(original, context.Notes, false);
+                Global.Compiled.Add(moduleEmitContext, before, refused ?? "The whole-program optimizer is switched off in the settings.", null);
             }
             catch (Exception ex)
             {
                 // the program stays as UdonSharp made it
                 context.RestoreTables();
+                Global.Compiled.Add(moduleEmitContext, before, "The optimizer failed on it (" + ex.Message + "), so it stays as UdonSharp made it.", null);
                 Debug.LogWarning($"[Optimizer] {moduleEmitContext.EmitType} left as it is: {(ex is OptimizerAbortException ? ex.Message : ex.ToString())}");
             }
+        }
+
+        /// <summary>The whole-program optimizer, or its kept result. The context has been initialized. False: the module is as it was.</summary>
+        internal static bool Whole(OptimizerContext whole, OptimizerSettings set, Global.Facts facts)
+        {
+            Global.ProgramCache.Entry entry = Global.ProgramCache.On ? Global.ProgramCache.Entry.Of(whole, set, facts) : null;
+            Global.Original before = null;
+            if (Global.SelfTest.On && entry != null) { Global.SelfTest.Keys(whole, set, facts); before = new Global.Original(whole); }
+            byte[] kept = entry != null && (facts != null || Global.ProgramCache.SameEntries(entry, whole)) ? Global.ProgramCache.Find(entry) : null;
+            if (kept != null && !set.GlobalCacheCheck && entry.Restore(kept)) { AddGlobalCounters(whole); return true; }
+            if (!Global.GlobalPass.Execute(whole, set, facts)) return false;
+            if (entry == null) return true;
+            byte[] made = entry.Record();
+            if (before != null) Global.SelfTest.Round(before, whole, entry, made);
+            if (kept == null) Global.ProgramCache.Keep(entry, made);
+            else if (!Global.ProgramCache.Same(kept, made))
+            {
+                Debug.LogError($"[Optimizer] {entry.Name}: the kept program is not what the optimizer makes. The new one is used; please report this and set Global Cache off");
+                Global.ProgramCache.Keep(entry, made);
+            }
+            return true;
         }
 
         // Utility methods

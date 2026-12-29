@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Unofficial UdonSharp Optimizer
  * Written by BlueAmulet
  */
@@ -119,6 +119,16 @@ namespace UdonSharpOptimizer
                         EditorGUILayout.PropertyField(_optBlockReduction, false);
                         EditorGUILayout.PropertyField(_optStoreLoad, false);
                         EditorGUILayout.PropertyField(_optThis, false);
+                    }
+                    EditorGUILayout.PropertyField(_settingsSO.FindProperty(nameof(OptimizerSettings.ExcludedPrograms)), true);
+                    // the whole-program optimizer: every setting whose name begins with Global
+                    EditorGUILayout.Space();
+                    SerializedProperty each = _settingsSO.GetIterator();
+                    for (bool into = true; each.NextVisible(into); into = false)
+                    {
+                        if (!each.name.StartsWith("Global", System.StringComparison.Ordinal) && each.name != nameof(OptimizerSettings.SceneOptimizer) && each.name != nameof(OptimizerSettings.WriteReport) && each.name != nameof(OptimizerSettings.ReportCounts)) continue;
+                        using (new EditorGUI.DisabledScope(each.name != nameof(OptimizerSettings.GlobalOptimizer) && !_settings.GlobalOptimizer))
+                            EditorGUILayout.PropertyField(each, false);
                     }
                 }
                 if (EditorGUI.EndChangeCheck())

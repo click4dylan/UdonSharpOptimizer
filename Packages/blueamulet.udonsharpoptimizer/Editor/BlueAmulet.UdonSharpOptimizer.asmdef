@@ -6,6 +6,8 @@
         "VRC.SDK3.Editor",
         "VRC.SDKBase",
         "VRC.SDKBase.Editor",
+        "VRC.Udon",
+        "VRC.Udon.Editor",
         "UdonSharp.Runtime",
         "UdonSharp.Editor"
     ],
@@ -17,7 +19,17 @@
     "overrideReferences": true,
     "precompiledReferences": [
         "0Harmony.dll",
-        "Microsoft.CodeAnalysis.dll"
+        "Microsoft.CodeAnalysis.dll",
+        "Microsoft.CodeAnalysis.CSharp.dll",
+        "System.Collections.Immutable.dll",
+        "VRCSDKBase-Editor.dll",
+        "VRCSDKBase.dll",
+        "VRCSDK3.dll",
+        "VRC.Udon.Common.dll",
+        "VRC.Udon.VM.dll",
+        "VRC.Udon.Wrapper.dll",
+        "VRC.Udon.Security.dll",
+        "VRC.Udon.ClientBindings.dll"
     ],
     "autoReferenced": true,
     "defineConstraints": [],

@@ -1,10 +1,12 @@
-﻿/*
+/*
  * Unofficial UdonSharp Optimizer
  * Written by BlueAmulet
  */
 
 using HarmonyLib;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -36,8 +38,25 @@ namespace UdonSharpOptimizer
         {
             // Initialize settings and statistics here so it happens on the main Unity thread
             _ = Optimizer.RemovedInstructions;
+            Global.ExternInfo.Init();
+            try { Early(); } catch (Exception x) { Debug.LogWarning("[Optimizer] programs may differ from compile to compile: " + x.Message); }
             AssemblyReloadEvents.beforeAssemblyReload += Optimizer.SaveStats;
             AssemblyReloadEvents.afterAssemblyReload += RunPostAssemblyBuildRefresh;
+        }
+
+        /// <summary>
+        /// What UdonSharp needs from the first moment of a compile. Its own compile after a reload starts in the same event as RunPostAssemblyBuildRefresh, before it, and has read the source files by then:
+        /// so these are in place before that event, under a name of their own that is never taken out.
+        /// </summary>
+        private static void Early()
+        {
+            var early = new Harmony(HARMONY_ID + ".Early");
+            using (new UdonSharpUtils.UdonSharpAssemblyLoadStripScope())
+            {
+                early.Patch(AccessTools.Method(typeof(CompilationContext), nameof(CompilationContext.LoadSyntaxTreesAndCreateModules)), null, new HarmonyMethod(AccessTools.Method(typeof(OptimizerInject), nameof(SteadyFiles))));
+                // An entry point must not depend on which program is written out first
+                early.Patch(AccessTools.Method(typeof(BoundPropertyAccessExpression), nameof(BoundPropertyAccessExpression.BindPropertyAccess)), null, new HarmonyMethod(AccessTools.Method(typeof(OptimizerInject), nameof(MarkExports))));
+            }
         }
 
         /* UdonSharp Hooks */
@@ -76,6 +95,12 @@ namespace UdonSharpOptimizer
                 MethodInfo optPre = AccessTools.Method(typeof(Optimizer), nameof(Optimizer.ResetGlobalCounters));
                 MethodInfo optPost = AccessTools.Method(typeof(OptimizerInject), nameof(LogGlobalCounters));
                 Harmony.Patch(emitProgram, new HarmonyMethod(optPre), new HarmonyMethod(optPost));
+
+                // The same source has to give the same program each time
+                Harmony.Patch(AccessTools.Method(typeof(EmitContext), nameof(EmitContext.Emit)), null, null, new HarmonyMethod(AccessTools.Method(typeof(OptimizerInject), nameof(SteadyTranspiler))));
+
+                // For the build of a scene: which asset a program belongs to
+                Harmony.Patch(AccessTools.Method(typeof(UdonSharpCompilerV1), "AssembleProgram"), null, new HarmonyMethod(AccessTools.Method(typeof(Global.SceneBuild), nameof(Global.SceneBuild.Assembled))));
             }
         }
 
@@ -86,7 +111,11 @@ namespace UdonSharpOptimizer
 
         private static void LogGlobalCounters()
         {
-            Debug.Log($"[Optimizer] Removed {Optimizer.RemovedInstructions} instructions, {Optimizer.RemovedVariables} variables, and {Optimizer.RemovedThisTotal} extra __this total");
+            int n = Optimizer.RemovedInstructions;
+            if (!sorted && OptimizerSettings.Instance.EnableOptimizer && OptimizerSettings.Instance.GlobalSteady) Debug.Log("[Optimizer] this compile had read its files before the optimizer was ready: its programs are right, but not in the steady order"); sorted = false;
+            // (longer is not slower: small methods and short loops are written out where they are used, so fewer steps run)
+            Debug.Log($"[Optimizer] Programs are {System.Math.Abs(n)} instructions {(n >= 0 ? "shorter" : "longer (methods and loops written out in place, so that fewer run)")}, {Optimizer.RemovedVariables} variables fewer");
+            Global.SceneBuild.CompileEnds(); Global.Compiled.End(Global.ProgramCache.Hits, Global.ProgramCache.Misses); Global.ProgramCache.End(); Global.SelfTest.End();
         }
 
         private static IEnumerable<CodeInstruction> TranspilerEmit(IEnumerable<CodeInstruction> instructions)
@@ -169,6 +198,52 @@ namespace UdonSharpOptimizer
                 Debug.LogError("[Optimizer] Failed to inject");
             }
             return instrs;
+        }
+
+        // "foreach (var methodSymbol in setToEmit)": the set was filled in the order in which the methods were first met while binding. What a symbol refers to is noted only on the thread that makes the symbol,
+        // so that order is another one in each compile. The set stays the same, only its order is made one of its own.
+        /// <summary>
+        /// UdonSharp binds all scripts, then writes them out in many threads. A method of another behaviour is marked as an entry point when the call is bound, but the accessors of a property only when the
+        /// access is written out (BoundPropertyAccessExpression.EmitValue): too late for a program that is already out. Public ones are entry points anyway; an internal one was there or not by chance.
+        /// </summary>
+        private static void MarkExports(SyntaxNode node, PropertySymbol propertySymbol, BoundExpression sourceExpression)
+        {
+            if (!OptimizerSettings.Instance.EnableOptimizer || !OptimizerSettings.Instance.FixLostExports || sourceExpression == null || sourceExpression.IsThis || propertySymbol == null) return;
+            // read, written or both, as the syntax has it
+            SyntaxNode at = node; while (at?.Parent is MemberAccessExpressionSyntax m && m.Name == at || at?.Parent is ParenthesizedExpressionSyntax) at = at.Parent;
+            bool get = true, set = false;
+            if (at?.Parent is AssignmentExpressionSyntax a && a.Left == at) { set = true; get = !a.IsKind(SyntaxKind.SimpleAssignmentExpression); }
+            else if (at?.Parent is PostfixUnaryExpressionSyntax || at?.Parent is PrefixUnaryExpressionSyntax p && (p.IsKind(SyntaxKind.PreIncrementExpression) || p.IsKind(SyntaxKind.PreDecrementExpression))) set = true;
+            if (get && propertySymbol.GetMethod is UdonSharpBehaviourMethodSymbol g) g.MarkNeedsReferenceExport();
+            if (set && propertySymbol.SetMethod is UdonSharpBehaviourMethodSymbol s) s.MarkNeedsReferenceExport();
+        }
+
+        /// <summary>The source files are read by many threads into a bag. In its order the members of a partial class came out, the numbers in the names of parameters, and with them every program that calls it.</summary>
+        private static bool sorted;
+        private static void SteadyFiles(ModuleBinding[] __result)
+        {
+            sorted = true;
+            if (__result != null && OptimizerSettings.Instance.EnableOptimizer && OptimizerSettings.Instance.GlobalSteady) System.Array.Sort(__result, (a, b) => string.CompareOrdinal(a.filePath, b.filePath));
+        }
+
+        private static IEnumerable<CodeInstruction> SteadyTranspiler(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo each = AccessTools.Method(typeof(HashSet<MethodSymbol>), nameof(HashSet<MethodSymbol>.GetEnumerator)); int found = 0;
+            foreach (CodeInstruction i in instructions)
+            {
+                if ((i.opcode == OpCodes.Callvirt || i.opcode == OpCodes.Call) && i.operand is MethodInfo m && m == each) { i.opcode = OpCodes.Call; i.operand = AccessTools.Method(typeof(OptimizerInject), nameof(Steady)); found++; }
+                yield return i;
+            }
+            // (not a patch failure: programs are right without it, only not the same each time)
+            if (found != 1) Debug.LogWarning($"[Optimizer] UdonSharp's list of methods was not found ({found}): programs may differ from compile to compile, and are then optimized anew");
+        }
+
+        private static HashSet<MethodSymbol>.Enumerator Steady(HashSet<MethodSymbol> set)
+        {
+            if (set.Count < 2 || !OptimizerSettings.Instance.EnableOptimizer || !OptimizerSettings.Instance.GlobalSteady) return set.GetEnumerator();
+            var order = new List<(string name, int was, MethodSymbol method)>(set.Count); foreach (MethodSymbol m in set) order.Add((m.RoslynSymbol?.ToDisplayString() ?? m.GetType().Name, order.Count, m));
+            order.Sort((a, b) => { int c = string.CompareOrdinal(a.name, b.name); return c != 0 ? c : a.was.CompareTo(b.was); });
+            var sorted = new HashSet<MethodSymbol>(); foreach (var o in order) sorted.Add(o.method); return sorted.GetEnumerator();
         }
 
         private static IEnumerable<CodeInstruction> ReturnValueTranspiler(IEnumerable<CodeInstruction> instrEnumerator)

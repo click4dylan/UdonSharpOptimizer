@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Unofficial UdonSharp Optimizer
  * Written by BlueAmulet
  */
@@ -27,6 +27,11 @@ namespace UdonSharpOptimizer
         public readonly IList<Value> SwitchTables;
 
         public readonly IDictionary<string, Value> TempTable;
+
+        /// <summary>What was done, for the report.</summary>
+        internal readonly List<Global.Note> Notes = new List<Global.Note>();
+        /// <summary>Why the whole-program optimizer left the program, in plain words</summary>
+        internal string Refused;
 
         // Statistics per program
         public int RemovedInstrs;
