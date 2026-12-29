@@ -85,7 +85,7 @@ namespace UdonSharpOptimizer.Global
             public void OnProcessScene(Scene scene, BuildReport report) { if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode || !BuildPipeline.isBuildingPlayer) return; Run(scene); }
         }
 
-        private const double MaxSeconds = 120; // an upload never waits longer for this: the programs that are left stay ordinary
+        private const double MaxSeconds = 300; // an upload never waits longer for this: the programs that are left stay ordinary
         private static int builds;
         internal static void Begin() { builds++; Forget(); OptimizerSettings s = OptimizerSettings.Instance; Keeping = s.EnableOptimizer && s.GlobalOptimizer && (s.SceneOptimizer || s.WriteReport); }
         /// <summary>Programs are kept from the compile for the upload only. After any other one they are not those in the project any more.</summary>
@@ -125,7 +125,8 @@ namespace UdonSharpOptimizer.Global
 
         private static SceneFacts Work(Scene scene, List<Made> all, OptimizerSettings set, out int swapped)
         {
-            swapped = 0; GameObject[] roots = scene.GetRootGameObjects(); var here = new HashSet<UdonBehaviour>(); foreach (GameObject g in roots) here.UnionWith(g.GetComponentsInChildren<UdonBehaviour>(true));
+            swapped = 0; var whole = System.Diagnostics.Stopwatch.StartNew(); var times = new List<string>(); double last = 0; void Time(string what) { double t = whole.Elapsed.TotalSeconds; times.Add(what + " " + (t - last).ToString("F1")); last = t; }
+            GameObject[] roots = scene.GetRootGameObjects(); var here = new HashSet<UdonBehaviour>(); foreach (GameObject g in roots) here.UnionWith(g.GetComponentsInChildren<UdonBehaviour>(true));
             var everywhere = new HashSet<UdonBehaviour>(here); foreach (UnityEngine.Object o in EditorUtility.CollectDependencies(roots)) { if (o is UdonBehaviour u) everywhere.Add(u); else if (o is GameObject g) everywhere.UnionWith(g.transform.root.GetComponentsInChildren<UdonBehaviour>(true)); }
             var byAsset = new Dictionary<AbstractSerializedUdonProgramAsset, Made>(); foreach (Made m in all) { AbstractSerializedUdonProgramAsset a = m.Asset.SerializedProgramAsset; if (a != null) byAsset[a] = m; }
 
@@ -142,14 +143,14 @@ namespace UdonSharpOptimizer.Global
                 }
                 e.member.Behaviours.Add(Values(u, e.program));
             }
-            Made[] used = programs.Keys.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray();
+            Time("scene read"); Made[] used = programs.Keys.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray();
             string unread = null; Parallel.ForEach(used, m => { m.Original.PutBack(); try { programs[m].member.Code = Program.Build(Context(m)); } catch (Exception x) { unread = m.Name + " cannot be read: " + x.Message; } });
-            var facts = new SceneFacts(used.Select(m => programs[m].member).ToList(), open ?? unread); foreach (Made m in used) m.Facts = facts.Of(programs[m].member);
+            Time("programs read"); var facts = new SceneFacts(used.Select(m => programs[m].member).ToList(), open ?? unread); foreach (Made m in used) m.Facts = facts.Of(programs[m].member);
 
-            var results = new Dictionary<Made, IUdonProgram>(); var clock = System.Diagnostics.Stopwatch.StartNew();
+            Time("fields followed"); var results = new Dictionary<Made, IUdonProgram>(); var clock = System.Diagnostics.Stopwatch.StartNew();
             ProgramCache.Begin(set);
             Parallel.ForEach(used.Where(m => m.Facts.Count > 0 && m.Not == null && !set.Excludes(m.Name)), m => { if (clock.Elapsed.TotalSeconds > MaxSeconds) { m.Not = "there was no time left for it"; return; } try { IUdonProgram p = Make(m, programs[m].program, set); lock (results) results[m] = p; } catch (Exception x) { m.Not = x is OptimizerAbortException ? x.Message : x.ToString(); } });
-            ProgramCache.End();
+            ProgramCache.End(); Time("programs made");
 
             var assets = new Dictionary<AbstractSerializedUdonProgramAsset, SerializedUdonProgramAsset>();
             foreach (var kv in results)
@@ -162,6 +163,8 @@ namespace UdonSharpOptimizer.Global
             {
                 var a = (AbstractSerializedUdonProgramAsset)Serialized.GetValue(u); if (a != null && assets.TryGetValue(a, out SerializedUdonProgramAsset n)) { Serialized.SetValue(u, n); EditorUtility.SetDirty(u); swapped++; }
             }
+            Time("programs stored");
+            Debug.Log("[Optimizer] scene: " + used.Sum(m => m.Facts.Count) + " fields of " + used.Count(m => m.Facts.Count > 0) + " programs are fixed, " + assets.Count + " programs changed for " + swapped + " objects. Seconds: " + string.Join(", ", times));
             return facts;
         }
 

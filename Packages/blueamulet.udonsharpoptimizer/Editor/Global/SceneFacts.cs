@@ -158,6 +158,12 @@ namespace UdonSharpOptimizer.Global
                 if (w.arg == op.A.Length - 1 && op.HasOut)
                 {
                     if (op.X.Signature == "SystemStringArray.__Get__SystemInt32__SystemString") { Texts(m, op.A[0], into); continue; }
+                    if (op.X.Signature == "SystemObjectArray.__Get__SystemInt32__SystemObject")
+                    {
+                        // out of the recursion stack: what the variable held before (Restores)
+                        string no = Restores.Prove(m, op.A[0], n => written.Has(n) || read.Has(n));
+                        if (no == null) continue; Give(into, "a name made by " + op.X.Signature + " (" + no + ")"); return;
+                    }
                     if (op.X.Module == "SystemString" && (op.X.Name == "Concat" || op.X.Name == "op_Addition") && op.X.Params.Length >= 2 && m.Code.Slots[op.A[0]].Const && m.Code.Slots[op.A[0]].Default is string start && start.Length > 0) { into.Start.Add(start); continue; }
                 }
                 Give(into, "a name made by " + op.X.Signature); return;
