@@ -24,6 +24,16 @@ namespace UdonSharpOptimizer
         [Tooltip("Programs that are compiled without the optimizer: class names, with or without namespace; a * at the end stands for any ending")]
         public string[] ExcludedPrograms = Array.Empty<string>();
 
+        [Tooltip("Names of scene objects whose programs that UdonSharp did not make write only variables of objects below them (a benchmark, a self-contained tool). Without this, one program that writes variables by name stops the scene pass for the whole scene")]
+        public string[] SelfContainedObjects = Array.Empty<string>();
+
+        /// <summary>Is this object, or one above it, said to keep to itself?</summary>
+        internal bool KeepsToItself(Transform t)
+        {
+            if (SelfContainedObjects != null) for (; t != null; t = t.parent) if (Array.IndexOf(SelfContainedObjects, t.name) >= 0) return true;
+            return false;
+        }
+
         /// <summary>Is this class to stay as UdonSharp made it?</summary>
         internal bool Excludes(string type)
         {

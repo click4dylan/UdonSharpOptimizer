@@ -133,7 +133,7 @@ namespace UdonSharpOptimizer.Global
             foreach (UdonBehaviour u in everywhere)
             {
                 var a = (AbstractSerializedUdonProgramAsset)Serialized.GetValue(u); if (a == null && u.programSource != null) a = u.programSource.SerializedProgramAsset; if (a == null) continue;
-                if (!byAsset.TryGetValue(a, out Made m)) { open = open ?? Foreign(a, u.name); continue; }
+                if (!byAsset.TryGetValue(a, out Made m)) { if (!set.KeepsToItself(u.transform)) open = open ?? Foreign(a, u.name); continue; }
                 if (!programs.TryGetValue(m, out var e))
                 {
                     IUdonProgram p = a.RetrieveProgram(); if (p == null) throw new Exception("the program of " + m.Name + " cannot be read"); e = (new SceneFacts.Member { Name = m.Name, At = m.Original.Spot }, p); programs[m] = e;

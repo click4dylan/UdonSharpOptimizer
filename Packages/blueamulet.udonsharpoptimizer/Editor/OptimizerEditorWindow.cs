@@ -121,6 +121,7 @@ namespace UdonSharpOptimizer
                         EditorGUILayout.PropertyField(_optThis, false);
                     }
                     EditorGUILayout.PropertyField(_settingsSO.FindProperty(nameof(OptimizerSettings.ExcludedPrograms)), true);
+                    EditorGUILayout.PropertyField(_settingsSO.FindProperty(nameof(OptimizerSettings.SelfContainedObjects)), true);
                     // the whole-program optimizer: every setting whose name begins with Global
                     EditorGUILayout.Space();
                     SerializedProperty each = _settingsSO.GetIterator();
